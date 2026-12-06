@@ -20,6 +20,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 @RestController
 @RequestMapping("/admin/common/upload")
@@ -30,9 +32,12 @@ public class CommonController {
     @Autowired
     private AliOssUtil aliOssUtil;
 
+    //控制图片接口请求并发 信号量
+    private final Semaphore uploadPermits = new Semaphore(2);
+
     /**
      * 这个MultipartFile要上传的文件大了 传不上 前端应该进行一次压缩
-     * TODO 后端这里 统一压缩为一个格式 上传
+     * 后端这里 统一压缩为webp格式 上传
      * @param file
      * @return
      */
@@ -40,6 +45,18 @@ public class CommonController {
     @Operation(summary = "上传图片到oss")
     public Result<String> upload(MultipartFile file){
         log.info("文件上传：{}", file);
+        try {
+            if (!uploadPermits.tryAcquire(500, TimeUnit.MILLISECONDS)){
+                //获取信号量失败 超时失败 返回失败
+                return Result.error("图片上传繁忙，请稍后重试");
+            }
+        } catch (InterruptedException e) {
+            //这个异常是指线程在等待的时候 被打断了
+            //没有代码会打断 不会走到这里
+            return Result.error("等待图片上传名额时被中断");
+        }
+
+
         // 生成缩略图（使用 try-with-resources）
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
             MagickUtil.processImage(new ByteArrayInputStream(file.getBytes()), "q", "w", "h", baos, "webp");
